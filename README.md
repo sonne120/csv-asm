@@ -1,9 +1,8 @@
-# csvasm
-
 # csv-asm
 
-A small command-line CSV inspector written in x86-64 assembly (NASM) for macOS
-and Linux. The command is called `csvasm`.
+`csvasm` is a small command-line tool for inspecting CSV files, written in
+x86-64 assembly (NASM) for macOS and Linux. It shows the size of a file, lists
+its columns, counts its rows and prints a single column.
 
 
 ## Build
