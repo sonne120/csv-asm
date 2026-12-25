@@ -1,0 +1,15 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Debug csvasm",
+            "type": "lldb",
+            "request": "launch",
+            "program": "${workspaceFolder}/csvasm-debug",
+            "args": ["info", "tests/people.csv"],
+            "cwd": "${workspaceFolder}",
+            "preLaunchTask": "build csvasm-debug",
+            "preRunCommands": ["breakpoint set --name main"]
+        }
+    ]
+}

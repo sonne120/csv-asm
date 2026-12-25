@@ -1,0 +1,3 @@
+csvasm
+*.o
+csvasm-debug
