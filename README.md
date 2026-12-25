@@ -70,6 +70,41 @@ With no file, or with -, csvasm reads standard input.
 Without a file, or with `-`, csvasm reads standard input.
 An uneven row has more or fewer fields than the header.
 
+## Debug
+
+`make debug` builds `./csvasm-debug`, opens it in lldb and stops at `main`.
+Then type these commands at the `(lldb)` prompt:
+
+```
+# Most important
+si                         # stepi: run one instruction, step into a call
+ni                         # nexti: run one instruction, step over a call
+b next_field               # set a breakpoint at a label
+b csvasm.asm:453           # set a breakpoint at a line (needs the -g build)
+r                          # run the program again from the start
+c                          # continue to the next breakpoint
+reg read                   # show all registers
+reg read rbx r12 r13 r15   # show only the parser registers
+x/s $rbx                   # show memory as text
+x/4gx $rsp                 # show 4 values from the top of the stack
+di -p -c 4 -F intel        # show the next 4 instructions
+bt                         # show the call stack
+
+# Also useful
+s                          # run one source line, step into a call
+n                          # run one source line, step over a call
+finish                     # run until the function returns
+mem read -fY -c32 $rbx     # show 32 bytes as hex and text
+br l                       # list the breakpoints
+br del 1                   # delete breakpoint 1
+q                          # quit lldb
+```
+
+If `finish` fails with `Could not create return address breakpoint`, set a
+breakpoint on the line after the call and use `c`.
+
+In VS Code with the CodeLLDB extension, press F5 to debug in the editor.
+
 ## CSV rules
 
 - The first record is the header, and the separator is a comma.

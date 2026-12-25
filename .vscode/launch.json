@@ -9,6 +9,7 @@
             "args": ["info", "tests/people.csv"],
             "cwd": "${workspaceFolder}",
             "preLaunchTask": "build csvasm-debug",
+            "expressions": "native",
             "preRunCommands": ["breakpoint set --name main"]
         }
     ]
