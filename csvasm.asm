@@ -7,7 +7,7 @@
 
 default rel
 
-extern printf, puts, fdopen, fwrite, fputc, fflush, strcmp, strtoul
+extern printf, puts, fdopen, fwrite, fputc, fflush, strcmp, strlen, strtoul
 extern open, read, realloc, malloc, err, errx
 
 global main
@@ -22,7 +22,11 @@ global main
 
 section .bss
 argc:       resq 1
-column_arg: resq 1              ; argument of "select"
+column_arg: resq 1              ; argument of "select", then one name from it
+wanted:     resq 1              ; numbers of the columns to print
+wanted_count: resq 1
+columns:    resq 1              ; columns in the header
+fields:     resq 1              ; start and length of each field in a row
 file_name:  resq 1              ; for error messages
 first:      resq 1              ; start of the header
 input_size: resq 1              ; bytes read, BOM included
@@ -56,7 +60,7 @@ usage:
     db "  info [file]             show size, columns and rows", 10
     db "  headers [file]          list the column names with their numbers", 10
     db "  count [file]            count the rows, without the header", 10
-    db "  select <column> [file]  print one column, by name or number", 10
+    db "  select <columns> [file] print columns, by name or number: name,3", 10
     db 10
     db "With no file, or with -, csvasm reads standard input.", 0
 
@@ -251,13 +255,12 @@ cmd_count:
     pop     r14
     ret
 
-; Print one column with its header. Fields keep their quotes.
+; Print the wanted columns with their header. Fields keep their quotes.
 cmd_select:
     push    r14
     push    rbp
     sub     rsp, 8
-    call    find_column
-    mov     r14, rax            ; r14 = wanted column, from 1
+    call    parse_columns
     mov     edi, 1              ; open descriptor 1: the name of the stdout
     lea     rsi, [write_mode]   ; variable differs on macOS and Linux
     call    fdopen
@@ -268,33 +271,56 @@ cmd_select:
 .row:
     call    start_record
     jc      .done
-    xor     ebp, ebp            ; rbp = number of the current field
-.field:
+    xor     ebp, ebp            ; rbp = fields read in this row
+.field:                         ; remember where each field is
     call    next_field
+    cmp     rbp, [columns]
+    jae     .counted            ; more fields than the header has
+    mov     rcx, rbp
+    shl     rcx, 4
+    add     rcx, [fields]
+    mov     [rcx], r12
+    mov     [rcx + 8], r13
+.counted:
     inc     rbp
-    cmp     rbp, r14
-    je      .print
     test    eax, eax
     jz      .field
-    xor     r13d, r13d          ; the row is too short: print an empty field
-.print:
-    mov     ebp, eax            ; what ended the field
-    test    r13, r13
+
+    xor     r14d, r14d          ; r14 = index in wanted
+.column:
+    test    r14, r14
+    jz      .lookup
+    mov     edi, ','
+    mov     rsi, [out_file]
+    call    fputc
+.lookup:
+    mov     rax, [wanted]
+    mov     rax, [rax + r14*8]  ; column number, from 1
+    cmp     rax, rbp
+    ja      .empty              ; the row is too short
+    dec     rax
+    shl     rax, 4
+    add     rax, [fields]
+    mov     rdi, [rax]
+    mov     rdx, [rax + 8]
+    test    rdx, rdx
     jnz     .write
-    lea     r12, [empty_field]  ; a bare empty line would not be a record
-    mov     r13d, 2
+.empty:
+    cmp     qword [wanted_count], 1
+    jne     .next
+    lea     rdi, [empty_field]  ; a bare empty line would not be a record
+    mov     edx, 2
 .write:
-    mov     rdi, r12
     mov     esi, 1
-    mov     rdx, r13
     mov     rcx, [out_file]
     call    fwrite
+.next:
+    inc     r14
+    cmp     r14, [wanted_count]
+    jb      .column
     mov     edi, 10
     mov     rsi, [out_file]
     call    fputc
-    test    ebp, ebp
-    jnz     .row                ; that was the last field of the row
-    call    count_fields        ; step over the remaining fields
     jmp     .row
 .done:
     add     rsp, 8
@@ -307,12 +333,81 @@ cmd_select:
     xor     eax, eax
     call    err
 
-; rax = number of the column in column_arg. A name wins over a number.
+; Fill wanted from column_arg: one column, or several separated by commas.
+; A header with the whole name wins, so "a,b" can still name one column.
+parse_columns:
+    push    r14
+    push    rbp
+    sub     rsp, 8
+    mov     rdi, [column_arg]
+    call    strlen
+    lea     rdi, [rax*8 + 8]    ; room for one number per character
+    call    malloc
+    test    rax, rax
+    jz      no_memory
+    mov     [wanted], rax
+    call    find_column         ; the whole argument first
+    test    rax, rax
+    jz      .list
+    mov     rcx, [wanted]
+    mov     [rcx], rax
+    mov     qword [wanted_count], 1
+    jmp     .found
+
+.list:
+    mov     r14, [column_arg]   ; r14 = the rest of the list
+.name:
+    mov     [column_arg], r14
+    xor     ebp, ebp            ; rbp = 1 if a comma follows the name
+.scan:
+    mov     al, [r14]
+    test    al, al
+    jz      .find
+    inc     r14
+    cmp     al, ','
+    jne     .scan
+    mov     byte [r14 - 1], 0   ; end the name at the comma
+    mov     ebp, 1
+.find:
+    call    find_column
+    test    rax, rax
+    jz      .missing
+    mov     rcx, [wanted]
+    mov     rdx, [wanted_count]
+    mov     [rcx + rdx*8], rax
+    inc     qword [wanted_count]
+    test    ebp, ebp
+    jnz     .name
+
+.found:
+    mov     rbx, [first]
+    call    count_header
+    mov     [columns], rax
+    shl     rax, 4
+    mov     rdi, rax
+    call    malloc
+    test    rax, rax
+    jz      no_memory
+    mov     [fields], rax
+    add     rsp, 8
+    pop     rbp
+    pop     r14
+    ret
+.missing:
+    mov     edi, 1
+    lea     rsi, [msg_column]
+    mov     rdx, [column_arg]
+    xor     eax, eax
+    call    errx
+
+; rax = number of the column named by column_arg, or 0 if there is none.
+; A name wins over a number.
 find_column:
     push    r14
     push    rbp
     sub     rsp, 8
     xor     r14d, r14d
+    mov     rbx, [first]
     call    start_record
     jc      .missing
 .field:
@@ -344,10 +439,10 @@ find_column:
     xor     esi, esi
     mov     edx, 10
     call    strtoul            ; 0 if empty, huge on overflow
-    test    rax, rax
-    jz      .missing
     cmp     rax, r14
-    ja      .missing
+    jbe     .return             ; 0 already means "none"
+.missing:
+    xor     eax, eax
     jmp     .return
 .by_name:
     mov     rax, r14
@@ -356,12 +451,6 @@ find_column:
     pop     rbp
     pop     r14
     ret
-.missing:
-    mov     edi, 1
-    lea     rsi, [msg_column]
-    mov     rdx, [column_arg]
-    xor     eax, eax
-    call    errx
 
 ; parser
 
@@ -550,7 +639,7 @@ load_input:
     mov     rsi, r13
     call    realloc
     test    rax, rax
-    jz      .no_memory
+    jz      no_memory
     mov     rbx, rax
 .read:
     mov     edi, r12d
@@ -572,7 +661,7 @@ load_input:
     lea     rdi, [r15 + 1]
     call    malloc
     test    rax, rax
-    jz      .no_memory
+    jz      no_memory
     mov     [scratch], rax
 
     ; Skip a UTF-8 BOM (EF BB BF).
@@ -598,7 +687,9 @@ load_input:
     mov     rdx, [file_name]
     xor     eax, eax
     call    err                ; adds the system error text
-.no_memory:
+
+; Jumped to with an aligned stack.
+no_memory:
     mov     edi, 1
     lea     rsi, [msg_memory]
     xor     eax, eax

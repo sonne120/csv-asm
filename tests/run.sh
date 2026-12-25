@@ -36,6 +36,16 @@ check "quoted header"      0 $'1  a,b\n2  say "x"' $'"a,b","say ""x"""\n' header
 check "select quoted name" 0 $'"a,b"\n1'           $'"a,b",c\n1,2\n'      select a,b
 check "quote inside plain" 0 1                     $'a,b\n5" pipe,2\n'    count
 
+# Several columns
+check "two columns"       0 $'name,note\nАнна,"says ""hi"""\nBob,\n"Eve",x' "$sample" select name,note
+check "order and numbers" 0 $'note,name\n"says ""hi""",Анна\n,Bob\nx,"Eve"' "$sample" select 3,1
+check "name and number"   0 $'city,name\n"Paris, France",Анна\nOslo,Bob\n"two\nlines","Eve"' "$sample" select city,1
+check "column twice"      0 $'a,a\n1,1'      $'a,b\n1,2\n'           select a,a
+check "all fields empty"  0 $'a,b\n,'        $'a,b\n,\n'             select a,b
+check "short row in list" 0 $'c,a\n,1\n6,4'  $'a,b,c\n1\n4,5,6\n'    select c,a
+check "long row in list"  0 $'b,a\n2,1'      $'a,b\n1,2,3\n'         select b,a
+check "whole name wins"   0 $'"a,b"\n3'      $'a,b,"a,b"\n1,2,3\n'   select a,b
+
 # Unusual input
 check "stdin"             0 1          $'a,b\n1,2\n'                   count
 check "dash is stdin"     0 1          $'a,b\n1,2\n'                   count -
@@ -56,6 +66,8 @@ check "unknown column"  1 'csvasm: no such column: zip' $'a,b\n' select zip
 check "column zero"     1 'csvasm: no such column: 0'   $'a,b\n' select 0
 check "column too big"  1 'csvasm: no such column: 3'   $'a,b\n' select 3
 check "column overflow" 1 'csvasm: no such column: 99999999999999999999999' $'a,b\n' select 99999999999999999999999
+check "unknown in list" 1 'csvasm: no such column: zip' $'a,b\n' select a,zip
+check "empty in list"   1 'csvasm: no such column: '    $'a,b\n' select a,
 check "missing file"    1 'csvasm: nope.csv: No such file or directory' '' count nope.csv
 check "directory"       1 'csvasm: .: Is a directory'   '' count .
 check "no command"      2 "$usage" ''
@@ -66,6 +78,7 @@ check "extra argument"  2 "$usage" '' count a b
 big=$(awk 'BEGIN { print "id,square"; for (i = 1; i <= 200000; i++) printf "%d,%.0f\n", i, i * i }')
 check "large count"  0 200000 "$big" count
 check "large select" 0 "$(cut -d, -f2 <<< "$big")" "$big" select square
+check "large select both" 0 "$big" "$big" select id,square
 
 echo "$((total - failed)) of $total tests passed"
 ((failed == 0))

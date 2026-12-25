@@ -46,6 +46,16 @@ name
 Анна
 Bob
 
+$ ./csvasm select name,city tests/people.csv | head -3
+name,city
+Анна,"Paris, France"
+Bob,Oslo
+
+$ ./csvasm select 3,name tests/people.csv | head -3
+note,name
+"says ""hi""",Анна
+,Bob
+
 $ cat tests/people.csv | ./csvasm count
 100
 
@@ -58,25 +68,19 @@ usage: csvasm <command> [file]
   info [file]             show size, columns and rows
   headers [file]          list the column names with their numbers
   count [file]            count the rows, without the header
-  select <column> [file]  print one column, by name or number
+  select <columns> [file] print columns, by name or number: name,3
 
 With no file, or with -, csvasm reads standard input.
 ```
-
-| Command                  | What it does                       |
-| ------------------------ | ---------------------------------- |
-| `info [file]`            | size, columns, rows, uneven rows   |
-| `headers [file]`         | column names with numbers          |
-| `count [file]`           | number of rows, without the header |
-| `select <column> [file]` | one column, by name or number      |
-
 Without a file, or with `-`, csvasm reads standard input.
 An uneven row has more or fewer fields than the header.
+`select` takes one column or several separated by commas, and prints them in
+the order given.
 
 ## Debug
 
-`make debug` builds `./csvasm-debug`, opens it in lldb and stops at `main`.
-Then type these commands at the `(lldb)` prompt:
+`make debug` builds the program with debug info and stops at `main`. It opens
+lldb on macOS and gdb on Linux (`sudo apt install gdb`)
 
 ```
 # Most important in lldb (Mac) and gdb (Linux)
@@ -114,11 +118,6 @@ x/32cb $rbx                # show 32 bytes as characters
 i b                        # list the breakpoints
 d 1                        # delete breakpoint 1
 ```
-
-If `finish` fails with `Could not create return address breakpoint`, set a
-breakpoint on the line after the call and use `c`.
-
-In VS Code with the CodeLLDB extension, press F5 to debug in the editor.
 
 ## CSV rules
 
