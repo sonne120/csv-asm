@@ -5,12 +5,12 @@
 ;   r13 - length of the current field
 ; main saves rbx and r12-r15, so the commands can use them.
 
-build_version macos, 11, 0      ; minimum macOS version
 default rel
-global _main
-extern _printf, _puts, _putchar, _fwrite, _fflush, _strcmp, _strtoul
-extern _open, _read, _realloc, _malloc, _err, _errx
-extern ___stdoutp
+
+extern printf, puts, fdopen, fwrite, fputc, fflush, strcmp, strtoul
+extern open, read, realloc, malloc, err, errx
+
+global main
 
 %define FIRST_CAP  65536        ; first buffer size
 %define MAX_READ   0x40000000   ; macOS read() fails above INT_MAX
@@ -28,6 +28,7 @@ first:      resq 1              ; start of the header
 input_size: resq 1              ; bytes read, BOM included
 scratch:    resq 1              ; one decoded field
 bad_quote:  resb 1              ; 1 = unclosed quote
+out_file:   resq 1 
 
 section .data
 align 8
@@ -47,6 +48,7 @@ opt_help:     db "--help", 0
 dash:         db "-", 0
 stdin_name:   db "stdin", 0
 empty_field:  db '""', 0
+write_mode:   db "w", 0
 
 usage:
     db "usage: csvasm <command> [file]", 10
@@ -74,7 +76,7 @@ msg_output:   db "cannot write the output", 0
 section .text
 
 ; int main(int argc, char **argv)
-_main:
+main:
     push    rbp
     mov     rbp, rsp
     push    rbx
@@ -92,11 +94,11 @@ _main:
 
     mov     rdi, [r14 + 8]
     lea     rsi, [opt_help]
-    call    _strcmp
+    call    strcmp
     test    eax, eax
     jnz     .find
     lea     rdi, [usage]
-    call    _puts
+    call    puts
     jmp     .finish
 
 ; Find the command.
@@ -107,7 +109,7 @@ _main:
     test    rsi, rsi
     jz      bad_usage
     mov     rdi, [r14 + 8]
-    call    _strcmp
+    call    strcmp
     test    eax, eax
     jz      .found
     add     r12, 24
@@ -142,11 +144,11 @@ _main:
     lea     rsi, [msg_quote]
     mov     rdx, [file_name]
     xor     eax, eax
-    call    _errx
+    call    errx
 
 .finish:
     xor     edi, edi
-    call    _fflush             ; catch write errors
+    call    fflush             ; catch write errors
     test    eax, eax
     jnz     .output_error
     xor     eax, eax
@@ -162,14 +164,14 @@ _main:
     mov     edi, 1
     lea     rsi, [msg_output]
     xor     eax, eax
-    call    _err
+    call    err
 
 ; Reached only from _main, so the stack is aligned.
 bad_usage:
     mov     edi, 2
     lea     rsi, [msg_usage]
     xor     eax, eax
-    call    _errx
+    call    errx
 
 ; commands
 
@@ -199,7 +201,7 @@ cmd_info:
     mov     rcx, r14
     mov     r8, rbp
     xor     eax, eax
-    call    _printf
+    call    printf
     add     rsp, 24
     pop     rbp
     pop     r14
@@ -221,7 +223,7 @@ cmd_headers:
     mov     rsi, r14
     mov     rdx, rax
     xor     eax, eax
-    call    _printf
+    call    printf
     add     rsp, 8
     pop     rax
     test    eax, eax            ; 0 = comma: more fields
@@ -245,7 +247,7 @@ cmd_count:
     lea     rdi, [fmt_count]
     mov     rsi, r14
     xor     eax, eax
-    call    _printf
+    call    printf
     pop     r14
     ret
 
@@ -255,12 +257,18 @@ cmd_select:
     push    rbp
     sub     rsp, 8
     call    find_column
-    mov     r14, rax            ; r14 = column number, from 1
+    mov     r14, rax            ; r14 = wanted column, from 1
+    mov     edi, 1              ; open descriptor 1: the name of the stdout
+    lea     rsi, [write_mode]   ; variable differs on macOS and Linux
+    call    fdopen
+    test    rax, rax
+    jz      .no_output
+    mov     [out_file], rax
     mov     rbx, [first]
 .row:
     call    start_record
     jc      .done
-    xor     ebp, ebp            ; rbp = field number
+    xor     ebp, ebp            ; rbp = number of the current field
 .field:
     call    next_field
     inc     rbp
@@ -268,37 +276,36 @@ cmd_select:
     je      .print
     test    eax, eax
     jz      .field
-    jmp     .print_empty        ; row too short
+    xor     r13d, r13d          ; the row is too short: print an empty field
 .print:
-    mov     ebp, eax
+    mov     ebp, eax            ; what ended the field
     test    r13, r13
-    jz      .print_empty_skip
+    jnz     .write
+    lea     r12, [empty_field]  ; a bare empty line would not be a record
+    mov     r13d, 2
+.write:
     mov     rdi, r12
     mov     esi, 1
     mov     rdx, r13
-    mov     rcx, [___stdoutp wrt ..gotpcrel]
-    mov     rcx, [rcx]
-    call    _fwrite
+    mov     rcx, [out_file]
+    call    fwrite
     mov     edi, 10
-    call    _putchar
-    jmp     .skip_rest
-.print_empty_skip:
-    lea     rdi, [empty_field]  ; a blank line is not a record
-    call    _puts
-.skip_rest:
-    test    ebp, ebp            ; did the row end?
-    jnz     .row
-    call    count_fields        ; skip the rest of the row
-    jmp     .row
-.print_empty:
-    lea     rdi, [empty_field]
-    call    _puts
+    mov     rsi, [out_file]
+    call    fputc
+    test    ebp, ebp
+    jnz     .row                ; that was the last field of the row
+    call    count_fields        ; step over the remaining fields
     jmp     .row
 .done:
     add     rsp, 8
     pop     rbp
     pop     r14
     ret
+.no_output:
+    mov     edi, 1
+    lea     rsi, [msg_output]
+    xor     eax, eax
+    call    err
 
 ; rax = number of the column in column_arg. A name wins over a number.
 find_column:
@@ -315,7 +322,7 @@ find_column:
     call    decode_field
     mov     rdi, rax
     mov     rsi, [column_arg]
-    call    _strcmp
+    call    strcmp
     test    eax, eax
     jz      .by_name
     test    ebp, ebp
@@ -336,7 +343,7 @@ find_column:
 .number:
     xor     esi, esi
     mov     edx, 10
-    call    _strtoul            ; 0 if empty, huge on overflow
+    call    strtoul            ; 0 if empty, huge on overflow
     test    rax, rax
     jz      .missing
     cmp     rax, r14
@@ -354,7 +361,7 @@ find_column:
     lea     rsi, [msg_column]
     mov     rdx, [column_arg]
     xor     eax, eax
-    call    _errx
+    call    errx
 
 ; parser
 
@@ -401,7 +408,7 @@ next_field:
     cmp     rbx, r15
     jae     .end_file
     cmp     byte [rbx], '"'
-    jne     .plain              ; closing quote
+    jne     .plain              ; that was the closing quote
     inc     rbx
     jmp     .quoted
 
@@ -434,7 +441,7 @@ next_field:
     mov     r13, rbx
     sub     r13, r12
     mov     eax, END_FILE
-.trim_cr:                       ; drop the CR of a CRLF
+.trim_cr:                       ; CRLF files: the CR is not part of the field
     test    r13, r13
     jz      .return
     cmp     byte [r12 + r13 - 1], 13
@@ -516,14 +523,14 @@ load_input:
     jz      .start
     mov     r13, rdi
     lea     rsi, [dash]
-    call    _strcmp
+    call    strcmp
     test    eax, eax
     jz      .start
     mov     [file_name], r13
     mov     rdi, r13
     xor     esi, esi            ; O_RDONLY
     xor     eax, eax
-    call    _open
+    call    open
     test    eax, eax
     js      .failed
     mov     r12d, eax
@@ -541,7 +548,7 @@ load_input:
 .grow:
     mov     rdi, rbx
     mov     rsi, r13
-    call    _realloc
+    call    realloc
     test    rax, rax
     jz      .no_memory
     mov     rbx, rax
@@ -553,7 +560,7 @@ load_input:
     mov     eax, MAX_READ
     cmp     rdx, rax
     cmova   rdx, rax
-    call    _read
+    call    read
     test    rax, rax
     js      .failed
     jz      .loaded
@@ -563,7 +570,7 @@ load_input:
 .loaded:
     mov     [input_size], r15
     lea     rdi, [r15 + 1]
-    call    _malloc
+    call    malloc
     test    rax, rax
     jz      .no_memory
     mov     [scratch], rax
@@ -590,9 +597,9 @@ load_input:
     lea     rsi, [fmt_string]
     mov     rdx, [file_name]
     xor     eax, eax
-    call    _err                ; adds the system error text
+    call    err                ; adds the system error text
 .no_memory:
     mov     edi, 1
     lea     rsi, [msg_memory]
     xor     eax, eax
-    call    _errx
+    call    errx
